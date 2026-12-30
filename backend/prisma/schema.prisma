@@ -1,0 +1,341 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════════════════════
+//  Enums
+// ═══════════════════════════════════════════════════════
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum DocumentStatus {
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum SummaryType {
+  BRIEF
+  DETAILED
+  BULLET_POINTS
+  EXECUTIVE
+  CUSTOM
+}
+
+enum QuizDifficulty {
+  EASY
+  MEDIUM
+  HARD
+  MIXED
+}
+
+enum QuestionType {
+  MCQ
+  TRUE_FALSE
+  FILL_BLANK
+  SHORT_ANSWER
+}
+
+enum AIProvider {
+  OPENAI
+  ANTHROPIC
+  GOOGLE
+  CUSTOM
+}
+
+// ═══════════════════════════════════════════════════════
+//  User
+// ═══════════════════════════════════════════════════════
+
+model User {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  passwordHash     String    @map("password_hash")
+  firstName        String    @map("first_name")
+  lastName         String    @map("last_name")
+  avatarUrl        String?   @map("avatar_url")
+  twoFactorSecret  String?   @map("two_factor_secret")
+  twoFactorEnabled Boolean   @default(false) @map("two_factor_enabled")
+  role             UserRole  @default(USER)
+  isSuperAdmin     Boolean   @default(false) @map("is_super_admin")
+  isVerified       Boolean   @default(false) @map("is_verified")
+  isActive         Boolean   @default(true) @map("is_active")
+  isSuspended      Boolean   @default(false) @map("is_suspended")
+  suspendedAt      DateTime? @map("suspended_at")
+  suspendedReason  String?   @map("suspended_reason")
+  lastLoginAt      DateTime? @map("last_login_at")
+  lastLoginIp      String?   @map("last_login_ip")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  documents          Document[]
+  summaries          Summary[]
+  quizzes            Quiz[]
+  quizAttempts       QuizAttempt[]
+  modelConfigs       AIModelConfig[]
+  sessions           Session[]
+  auditLogs          AuditLog[]
+  verificationCodes  VerificationCode[]
+
+  @@index([email])
+  @@map("users")
+}
+
+// ═══════════════════════════════════════════════════════
+//  Session
+// ═══════════════════════════════════════════════════════
+
+model Session {
+  id               String   @id @default(uuid())
+  userId           String   @map("user_id")
+  refreshTokenHash String   @map("refresh_token_hash")
+  userAgent        String?  @map("user_agent")
+  ipAddress        String?  @map("ip_address")
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([refreshTokenHash])
+  @@map("sessions")
+}
+
+// ═══════════════════════════════════════════════════════
+//  Document
+// ═══════════════════════════════════════════════════════
+
+model Document {
+  id           String         @id @default(uuid())
+  userId       String         @map("user_id")
+  fileName     String         @map("file_name")
+  originalName String         @map("original_name")
+  mimeType     String         @map("mime_type")
+  fileSize     Int            @map("file_size")
+  filePath     String         @map("file_path")
+  textContent  String?        @map("text_content") @db.Text
+  pageCount    Int            @default(0) @map("page_count")
+  status       DocumentStatus @default(UPLOADING)
+  errorMessage String?        @map("error_message")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  summaries Summary[]
+  quizzes   Quiz[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("documents")
+}
+
+// ═══════════════════════════════════════════════════════
+//  Summary
+// ═══════════════════════════════════════════════════════
+
+model Summary {
+  id               String        @id @default(uuid())
+  userId           String        @map("user_id")
+  documentId       String        @map("document_id")
+  modelConfigId    String?       @map("model_config_id")
+  type             SummaryType
+  content          String        @db.Text
+  customPrompt     String?       @map("custom_prompt")
+  tokensUsed       Int           @default(0) @map("tokens_used")
+  generationTimeMs Int           @default(0) @map("generation_time_ms")
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document    Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  modelConfig AIModelConfig? @relation(fields: [modelConfigId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([documentId])
+  @@map("summaries")
+}
+
+// ═══════════════════════════════════════════════════════
+//  Quiz
+// ═══════════════════════════════════════════════════════
+
+model Quiz {
+  id               String         @id @default(uuid())
+  userId           String         @map("user_id")
+  documentId       String         @map("document_id")
+  modelConfigId    String?        @map("model_config_id")
+  title            String
+  difficulty       QuizDifficulty
+  questionCount    Int            @map("question_count")
+  focusArea        String?        @map("focus_area")
+  tokensUsed       Int            @default(0) @map("tokens_used")
+  generationTimeMs Int            @default(0) @map("generation_time_ms")
+  createdAt        DateTime       @default(now()) @map("created_at")
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document    Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  modelConfig AIModelConfig? @relation(fields: [modelConfigId], references: [id], onDelete: SetNull)
+  questions   QuizQuestion[]
+  attempts    QuizAttempt[]
+
+  @@index([userId])
+  @@index([documentId])
+  @@map("quizzes")
+}
+
+// ═══════════════════════════════════════════════════════
+//  QuizQuestion
+// ═══════════════════════════════════════════════════════
+
+model QuizQuestion {
+  id            String       @id @default(uuid())
+  quizId        String       @map("quiz_id")
+  type          QuestionType
+  questionText  String       @map("question_text") @db.Text
+  options       Json?
+  correctAnswer String       @map("correct_answer")
+  explanation   String?      @db.Text
+  orderIndex    Int          @map("order_index")
+
+  quiz Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+
+  @@index([quizId])
+  @@map("quiz_questions")
+}
+
+// ═══════════════════════════════════════════════════════
+//  QuizAttempt
+// ═══════════════════════════════════════════════════════
+
+model QuizAttempt {
+  id               String    @id @default(uuid())
+  quizId           String    @map("quiz_id")
+  userId           String    @map("user_id")
+  answers          Json
+  score            Int
+  totalQuestions   Int       @map("total_questions")
+  timeTakenSeconds Int?      @map("time_taken_seconds")
+  completedAt      DateTime? @map("completed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  quiz Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([quizId])
+  @@index([userId])
+  @@map("quiz_attempts")
+}
+
+// ═══════════════════════════════════════════════════════
+//  AIModelConfig
+// ═══════════════════════════════════════════════════════
+
+model AIModelConfig {
+  id                  String     @id @default(uuid())
+  userId              String     @map("user_id")
+  provider            AIProvider
+  modelName           String     @map("model_name")
+  displayName         String     @map("display_name")
+  encryptedApiKey     String     @map("encrypted_api_key")
+  apiKeyIv            String     @map("api_key_iv")
+  apiKeyAuthTag       String     @map("api_key_auth_tag")
+  baseUrl             String?    @map("base_url")
+  isDefault           Boolean    @default(false) @map("is_default")
+  isDefaultForSummary Boolean    @default(false) @map("is_default_for_summary")
+  isDefaultForQuiz    Boolean    @default(false) @map("is_default_for_quiz")
+  temperature         Float      @default(0.7)
+  maxTokens           Int        @default(4096) @map("max_tokens")
+  topP                Float      @default(1.0) @map("top_p")
+  customSystemPrompt  String?    @map("custom_system_prompt") @db.Text
+  isActive            Boolean    @default(true) @map("is_active")
+  lastUsedAt          DateTime?  @map("last_used_at")
+  totalRequests       Int        @default(0) @map("total_requests")
+  createdAt           DateTime   @default(now()) @map("created_at")
+  updatedAt           DateTime   @updatedAt @map("updated_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  summaries Summary[]
+  quizzes   Quiz[]
+
+  @@index([userId])
+  @@map("ai_model_configs")
+}
+
+// ═══════════════════════════════════════════════════════
+//  AuditLog
+// ═══════════════════════════════════════════════════════
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  action     String
+  resource   String
+  resourceId String?  @map("resource_id")
+  details    Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ═══════════════════════════════════════════════════════
+//  EmailSettings  (SMTP configuration — one active row)
+// ═══════════════════════════════════════════════════════
+
+model EmailSettings {
+  id                String   @id @default(uuid())
+  host              String
+  port              Int
+  secure            Boolean  @default(true)
+  username          String
+  encryptedPassword String   @map("encrypted_password")
+  passwordIv        String   @map("password_iv")
+  passwordAuthTag   String   @map("password_auth_tag")
+  fromName          String   @map("from_name")
+  fromEmail         String   @map("from_email")
+  isActive          Boolean  @default(false) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("email_settings")
+}
+
+// ═══════════════════════════════════════════════════════
+//  VerificationCode  (6-digit codes for email/password)
+// ═══════════════════════════════════════════════════════
+
+enum VerificationCodeType {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+model VerificationCode {
+  id        String               @id @default(uuid())
+  userId    String               @map("user_id")
+  code      String
+  type      VerificationCodeType
+  usedAt    DateTime?            @map("used_at")
+  expiresAt DateTime             @map("expires_at")
+  createdAt DateTime             @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([code])
+  @@map("verification_codes")
+}

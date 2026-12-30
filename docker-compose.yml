@@ -1,0 +1,102 @@
+services:
+  # ─── MySQL 8 ─────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: documind-mysql
+    restart: unless-stopped
+    ports:
+      - '3306:3306'
+    environment:
+      MYSQL_ROOT_PASSWORD: documind_root_2026
+      MYSQL_DATABASE: documind
+      MYSQL_USER: documind
+      MYSQL_PASSWORD: documind_dev_2026
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - documind-network
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-udocumind', '-pdocumind_dev_2026']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ─── Redis 7 ────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: documind-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    command: redis-server --requirepass documind_redis_2026 --appendonly yes
+    volumes:
+      - redis_data:/data
+    networks:
+      - documind-network
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', 'documind_redis_2026', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # ─── Backend API (Node.js / Express) ────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: documind-backend
+    restart: unless-stopped
+    ports:
+      - '4000:4000'
+    env_file:
+      - ./backend/.env
+    environment:
+      # Override localhost with Docker service names
+      DATABASE_URL: mysql://documind:documind_dev_2026@mysql:3306/documind
+      REDIS_URL: redis://:documind_redis_2026@redis:6379
+      FRONTEND_URL: http://frontend:3000
+      CORS_ORIGINS: http://localhost:3000,http://frontend:3000
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/prisma:/app/prisma
+      - backend_uploads:/app/uploads
+    networks:
+      - documind-network
+
+  # ─── Frontend (Next.js) ─────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: documind-frontend
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    env_file:
+      - ./frontend/.env
+    environment:
+      # Browser-side API calls go through localhost:4000 (port-mapped)
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+    networks:
+      - documind-network
+
+networks:
+  documind-network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  backend_uploads:
